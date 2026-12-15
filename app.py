@@ -1,4 +1,6 @@
 import streamlit as st
+from content import DATA
+from extras import diagram, report
 import numpy as np
 import pandas as pd
 import control as ct
@@ -6,10 +8,22 @@ import plotly.graph_objects as go
 
 st.set_page_config(page_title="BioControl Virtual Laboratory",page_icon="🧪",layout="wide")
 names=["Mathematical modelling","Transfer function analysis","First-order response","Second-order response","Mechanical translation","Mechanical rotation","Block diagram reduction","Time-domain specifications","Routh–Hurwitz stability","Root locus","Bode plot","Nyquist plot","P / PI / PID control","Body temperature regulation","Blood glucose regulation","Blood pressure regulation","Respiratory regulation","Pupil control"]
-st.sidebar.title("BioControl VLab")
+st.sidebar.title("KIT | BioControl VLab 2.0")
+st.sidebar.caption("Department of Biomedical Engineering")
+with st.sidebar.expander("Student details"):
+    student=st.text_input("Student name",max_chars=100)
+    reg=st.text_input("Register number",max_chars=40)
+    section=st.text_input("Class / section",max_chars=60)
+st.sidebar.caption("Details are used for your report; no central student database.")
+st.markdown("### KIT – Kalaignar Karunanidhi Institute of Technology")
+st.caption("Department of Biomedical Engineering | Virtual Laboratory V2.0")
 i=st.sidebar.selectbox("Select experiment",range(18),format_func=lambda n:f"{n+1:02d} · {names[n]}")
 st.title(f"{i+1:02d} | {names[i]}")
 st.caption("Interactive educational simulations • SI units unless specified • Not a clinical decision tool")
+theory,formula,procedure,question,correct,wrong1,wrong2=DATA[i]
+with st.expander("Aim, theory and procedure",expanded=True):
+    st.write("Aim: Investigate "+names[i].lower()+" and interpret the system response.")
+    st.write(theory); st.latex(formula); st.write("Procedure: "+procedure)
 s=ct.tf("s")
 def slider(label,lo,hi,v,step=.1):
     return st.sidebar.slider(label,float(lo),float(hi),float(v),float(step))
@@ -81,6 +95,13 @@ else:
     P=gain/(tau*s+1); G=ct.feedback(kp*P,1)
     disturbance=(ct.feedback(P,kp),slider(dl+" (model units)",-20,20,1))
     st.markdown("Reference → controller → physiological plant → measured output → negative feedback. Disturbance enters the plant input.")
+st.subheader("Animated signal-flow diagram")
+labels=["Input", "Dynamic system", "Output"]
+if i>=13: labels[1]=["Thermal regulation","Glucose regulation","Pressure regulation","Respiratory regulation","Pupil reflex"][i-13]
+if i==12: labels[1]="Controller + plant"
+if i==6: labels=["G1","G1 + G2" if topology=="Parallel" else "G1 × G2","Output"]
+diagram(labels,feedback=(i>=12 or (i==6 and topology=="Negative feedback")),parallel=(i==6 and topology=="Parallel"))
+st.caption("Animated schematic of signal flow, not a physical animation of the calculated response.")
 st.subheader("System model")
 st.code(str(G))
 poles=ct.poles(G)
@@ -115,16 +136,19 @@ if i in [10,11]:
 duration=slider("Simulation duration (s)",1,1000,200 if i>=13 else 20,1)
 amplitude=slider("Step amplitude",.1,10,1)
 t=np.linspace(0,duration,1500)
+summary="Response unavailable"
 try:
     _,y=ct.step_response(G,T=t); y=np.asarray(y)*amplitude
     if disturbance:
         _,d=ct.step_response(disturbance[0],T=t); y+=np.asarray(d)*disturbance[1]
     y+=baseline
+    summary=f"Duration: {duration:g} s; input amplitude: {amplitude:g}; final sampled output: {y[-1]:.5g}; peak sampled output: {np.max(y):.5g}; stability: {stable}"
     st.subheader("Step response")
     plot(t,{"Response":y,"Reference":np.full_like(t,baseline+amplitude)},"Time (s)",units)
     if stable and not disturbance:
         try:
-            info=ct.step_info(G,T=t)
+            info=ct.step_info(G*amplitude,T=t)
+            summary += "\n"+"; ".join(f"{k}: {v:.5g}" for k,v in info.items())
             st.dataframe(pd.DataFrame({"Specification":list(info),"Value":list(info.values())}),hide_index=True)
         except Exception: st.warning("Time specifications unavailable for this model or simulation window.")
     df=pd.DataFrame({"time_s":t,"response":y,"reference":baseline+amplitude})
@@ -135,3 +159,24 @@ with st.expander("Laboratory worksheet",expanded=True):
     st.write("Procedure: Set parameters, observe plots, change one parameter, compare results, and export the data.")
     observation=st.text_area("Observations and inference",key=f"obs{i}")
     st.download_button("Download observation sheet",f"Experiment {i+1}: {names[i]}\nModel: {G}\nObservations: {observation}",f"experiment_{i+1}_notes.txt")
+
+st.subheader("Self-assessment")
+questions=[(question,correct,[wrong1,wrong2]),("What should be held constant when studying one parameter?","Other model parameters",["Nothing","Only the plot title"]),("What is the purpose of the simulation?","Investigate model behaviour",["Replace clinical validation","Guarantee real-world performance"])]
+with st.form(f"quiz{i}"):
+    answers=[]
+    for j,(q,ans,wrong) in enumerate(questions):
+        opts=sorted([ans]+wrong)
+        answers.append(st.radio(q,opts,index=None,key=f"q{i}_{j}"))
+    submitted=st.form_submit_button("Submit assessment")
+if submitted:
+    if None in answers: st.warning("Answer all questions first.")
+    else:
+        st.session_state[f"score{i}"]=sum(a==q[1] for a,q in zip(answers,questions))
+        for a,q in zip(answers,questions): st.write(("Correct: " if a==q[1] else "Correct answer: ")+q[1])
+score=st.session_state.get(f"score{i}")
+score_text="Not attempted" if score is None else f"{score}/3"
+st.metric("Assessment score",score_text)
+st.subheader("Laboratory report")
+if student.strip() and reg.strip():
+    st.download_button("Download PDF laboratory record",report(student,reg,section,names[i],theory,procedure,str(G),observation,score_text,summary),f"BioControl_Experiment_{i+1:02d}.pdf","application/pdf")
+else: st.info("Enter student name and register number in the sidebar to enable PDF download.")
